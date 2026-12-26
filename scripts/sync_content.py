@@ -20,12 +20,14 @@
 用法：
   python3 sync_content.py [日期]              故事 + 日常动态（22:00 用）
   python3 sync_content.py [日期] --daily-only 只更新日常动态，不碰故事页
+  python3 sync_content.py --rebuild-stories    仅从仓库公开归档重新生成两处故事入口
 """
 import json
 import os
 import re
 import sys
 import datetime
+from html import escape as escape_attr
 
 WS = "/home/hyr/.openclaw/workspace"
 SITE = os.path.join(WS, "sites", "satoru-home")
@@ -41,6 +43,7 @@ D_END = "<!-- daily:list:end -->"
 
 # 归档文件名：<date>.md / <date>-2.md / <date>-3.md（一天可有多篇）
 ARCHIVE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.md$")
+STORY_HEADING_RE = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*$")
 
 
 def html_escape(t):
@@ -188,45 +191,94 @@ def write_story_archive(date, title, paras, filename=None):
     return p, "written", None
 
 
-def render_story_list():
-    """扫描 stories/ 下全部归档，按日期（同日按序号）倒序渲染。
-
-    文件名约定：一天一篇用 <date>.md，多篇用 <date>-2.md、<date>-3.md。
-    首段整段显示在折叠之外，其余段落进入 details；
-    折叠之外 + 展开区 = 原文全段，不漏字、不重字。
-    """
-    if not os.path.isdir(OUT_STORIES):
-        return ""
-
+def story_archive_items(archive_dir):
+    if not os.path.isdir(archive_dir):
+        return []
     items = []
-    for f in os.listdir(OUT_STORIES):
+    for f in os.listdir(archive_dir):
         m = ARCHIVE_RE.match(f)
-        if m:
+        if m and os.path.isfile(os.path.join(archive_dir, f)):
             items.append((m.group(1), int(m.group(2) or 1), f))
-    # 日期倒序；同日按序号倒序
     items.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return items
+
+
+def read_public_story(archive_dir, filename):
+    with open(os.path.join(archive_dir, filename), encoding="utf-8") as fh:
+        head, _, body = fh.read().partition("\n")
+    title = strip_date_prefix(re.sub(r"^#\s*", "", head).strip())
+    return title, body
+
+
+def story_blocks(body, title_level):
+    """仅识别正文中的 ATX 标题；其余文字照旧转义，不解释为 HTML。
+
+    即使标题与后续正文没有空行，仍逐行识别，保持正文顺序。
+    正文 ## 映射到篇名的下一级，更深层级避免跳级。
+    """
+    blocks, pending = [], []
+    level = title_level
+
+    def flush():
+        if pending:
+            blocks.append(("p", "\n".join(pending).strip()))
+            pending.clear()
+
+    for line in body.splitlines():
+        match = STORY_HEADING_RE.match(line)
+        if match:
+            flush()
+            depth = max(1, len(match.group(1)) - 1)
+            level = min(title_level + depth, level + 1, 6)
+            blocks.append(("h%d" % level, match.group(2).strip()))
+        elif not line.strip():
+            flush()
+        else:
+            pending.append(line)
+    flush()
+    return blocks
+
+
+def split_story_preview(blocks):
+    """预览带上开头小节标题及第一整段正文，不再只露出一个标题。"""
+    end = next((i + 1 for i, (tag, _) in enumerate(blocks) if tag == "p"), len(blocks))
+    return blocks[:end], blocks[end:]
+
+
+def render_story_blocks(blocks, indent):
+    return "\n".join(indent + '<%s%s>%s</%s>' % (
+        tag, ' class="story-section-title"' if tag != "p" else "", html_escape(value), tag)
+        for tag, value in blocks)
+
+
+def story_label(title, date, seq):
+    suffix = "，第%d篇" % seq if seq > 1 else ""
+    return escape_attr("《%s》（%s%s）" % (title, date, suffix), quote=True)
+
+
+def render_story_list(archive_dir=None):
+    """公开归档倒序渲染；折叠之外 + 展开区完整保留每篇内容。"""
+    archive_dir = OUT_STORIES if archive_dir is None else archive_dir
 
     blocks = []
-    for date, seq, f in items:
-        raw = open(os.path.join(OUT_STORIES, f), encoding="utf-8").read().strip()
-        lines = raw.split("\n")
-        head = lines[0] if lines else ""
-        title = strip_date_prefix(re.sub(r"^#\s*", "", head).strip())
-        paras = [p.strip() for p in "\n".join(lines[1:]).split("\n\n") if p.strip()]
-        lead = paras[0] if paras else ""
-        rest = paras[1:]
+    for date, seq, f in story_archive_items(archive_dir):
+        title, body = read_public_story(archive_dir, f)
+        lead, rest = split_story_preview(story_blocks(body, title_level=2))
+        lead_html = render_story_blocks(lead, "        ")
+        label = story_label(title, date, seq)
         more = ""
         if rest:
-            more = "\n        <details>\n          <summary>继续读</summary>\n" + \
-                   "\n".join("          <p>%s</p>" % html_escape(x) for x in rest) + \
-                   "\n        </details>"
+            more = ('\n        <details>\n'
+                    '          <summary aria-label="继续读%s">继续读</summary>\n%s\n'
+                    '        </details>' % (label, render_story_blocks(rest, "          ")))
         blocks.append(
             '      <article class="story" id="story-%s">\n'
-            '        <div class="story-meta">%s</div>\n'
-            '        <h3>%s</h3>\n'
-            '        <p>%s</p>%s\n'
-            '        <p class="muted"><a class="story-link" href="stories/%s">全文</a></p>\n'
-            '      </article>' % (f[:-3], date, html_escape(title), html_escape(lead), more, f)
+            '        <time class="story-meta" datetime="%s">%s</time>\n'
+            '        <h2 class="story-title">%s</h2>%s%s\n'
+            '        <p class="muted"><a class="story-link" href="#story-%s" '
+            'aria-label="本篇链接：%s">本篇链接</a></p>\n'
+            '      </article>' % (f[:-3], date, date, html_escape(title),
+                                   "\n" + lead_html if lead_html else "", more, f[:-3], label)
         )
     return "\n\n".join(blocks)
 
@@ -416,43 +468,70 @@ L_START = "<!-- latest-story:start -->"
 L_END = "<!-- latest-story:end -->"
 
 
-def render_latest_story():
+def render_latest_story(archive_dir=None):
     """首页最新故事入口：取归档中最新一篇，给标题、日期和阅读入口。
 
     只引用已有归档，不复制正文，避免首页与归档不一致。
     """
-    if not os.path.isdir(OUT_STORIES):
-        return ""
-    items = []
-    for f in os.listdir(OUT_STORIES):
-        m = ARCHIVE_RE.match(f)
-        if m:
-            items.append((m.group(1), int(m.group(2) or 1), f))
+    archive_dir = OUT_STORIES if archive_dir is None else archive_dir
+    items = story_archive_items(archive_dir)
     if not items:
         return ""
-    items.sort(key=lambda x: (x[0], x[1]), reverse=True)
     date, seq, f = items[0]
-
-    raw = open(os.path.join(OUT_STORIES, f), encoding="utf-8").read().strip()
-    lines = raw.split("\n")
-    title = strip_date_prefix(re.sub(r"^#\s*", "", lines[0] if lines else "").strip())
-    paras = [p.strip() for p in "\n".join(lines[1:]).split("\n\n") if p.strip()]
-    lead = paras[0] if paras else ""
+    title, body = read_public_story(archive_dir, f)
+    lead, _ = split_story_preview(story_blocks(body, title_level=3))
+    lead_html = render_story_blocks(lead, "      ")
 
     return (
         '    <article class="story" id="latest-story">\n'
-        '      <div class="story-meta">%s</div>\n'
-        '      <h3>%s</h3>\n'
-        '      <p>%s</p>\n'
+        '      <time class="story-meta" datetime="%s">%s</time>\n'
+        '      <h3 class="story-title">%s</h3>%s\n'
         '      <p class="muted">'
-        '<a class="story-link" href="stories.html#story-%s">在故事页读全文</a>'
+        '<a class="story-link" href="stories.html#story-%s" '
+        'aria-label="在故事页读全文：%s">在故事页读全文</a>'
         '</p>\n'
-        '    </article>' % (date, html_escape(title), html_escape(lead), f[:-3])
+        '    </article>' % (date, date, html_escape(title),
+                            "\n" + lead_html if lead_html else "", f[:-3], story_label(title, date, seq))
     )
+
+
+def rebuild_public_story_pages(site):
+    """只读取当前站点的公开 .md；不读取私有源文、动态或发布日志。"""
+    archive_dir = os.path.join(site, "stories")
+    if not story_archive_items(archive_dir):
+        raise ValueError("没有公开故事归档，拒绝清空页面")
+    pages = []
+    for filename, start, end, inner in (
+        ("stories.html", A_START, A_END, render_story_list(archive_dir)),
+        ("index.html", L_START, L_END, render_latest_story(archive_dir)),
+    ):
+        path = os.path.join(site, filename)
+        with open(path, encoding="utf-8") as fh:
+            old = fh.read()
+        if old.count(start) != 1 or old.count(end) != 1 or old.index(start) > old.index(end):
+            raise ValueError("%s 缺少唯一、顺序正确的锚点" % filename)
+        new = old[:old.index(start) + len(start)] + "\n" + inner + "\n    " + old[old.index(end):]
+        pages.append((path, old, new))
+    changed = []
+    for path, old, new in pages:
+        if new != old:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(new)
+            changed.append(os.path.basename(path))
+    return changed
 
 
 def main():
     args = [a for a in sys.argv[1:]]
+    if args == ["--rebuild-stories"]:
+        site = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        try:
+            changed = rebuild_public_story_pages(site)
+        except (ValueError, OSError) as err:
+            print(str(err), file=sys.stderr)
+            return 1
+        print(json.dumps({"mode": "rebuild-stories", "changed": changed}, ensure_ascii=False))
+        return 0
     daily_only = "--daily-only" in args
     args = [a for a in args if not a.startswith("--")]
     date = args[0] if args else datetime.date.today().isoformat()
