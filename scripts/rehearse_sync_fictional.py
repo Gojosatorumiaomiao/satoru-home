@@ -59,7 +59,7 @@ sc.main()
 
 html = open(os.path.join(sc.SITE, "stories.html"), encoding="utf-8").read()
 block = re.search(r"<article class=\"story\".*?</article>", html, re.S).group(0)
-got_lead = re.search(r"</h3>\s*<p>(.*?)</p>", block, re.S).group(1)
+got_lead = re.search(r"</h2>\s*<p>(.*?)</p>", block, re.S).group(1)
 got_rest = re.findall(r"<p>(.*?)</p>",
                       re.search(r"<details>.*?</details>", block, re.S).group(0), re.S)
 

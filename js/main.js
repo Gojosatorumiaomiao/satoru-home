@@ -92,6 +92,31 @@
     if (toggle) toggle.setAttribute("aria-expanded", "false");
   }
 
+  // 首页/归档的永久链接进入具体故事，直接打开原生折叠区。
+  // 无 JS 时仍由浏览器定位到篇名，读者可手动展开；不读取外部数据。
+  function openLinkedStory() {
+    if (!/^#story-\d{4}-\d{2}-\d{2}(?:-\d+)?$/.test(location.hash)) return;
+    var story = document.getElementById(location.hash.slice(1));
+    if (!story || !story.classList.contains("story")) return;
+    var details = story.querySelector("details");
+    if (details) details.open = true;
+    var header = document.querySelector("header");
+    if (header && window.getComputedStyle(header).position === "sticky") {
+      document.documentElement.style.setProperty("--story-anchor-offset",
+        Math.ceil(header.getBoundingClientRect().height + 12) + "px");
+    }
+    story.scrollIntoView({ block: "start" });
+  }
+  if (here === "stories.html") {
+    openLinkedStory();
+    window.addEventListener("hashchange", openLinkedStory);
+    // 重复点击相同链接时 hashchange 不会触发；仍允许重新展开。
+    document.addEventListener("click", function (e) {
+      var link = e.target.closest("a.story-link");
+      if (link && link.getAttribute("href") === location.hash) openLinkedStory();
+    });
+  }
+
   // 画廊轻提示（不跳转、不请求外网）
   document.querySelectorAll(".art").forEach(function (el) {
     el.addEventListener("click", function () {

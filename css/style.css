@@ -524,16 +524,73 @@ p {
   transition: height 0.5s ease;
 }
 
-.story:hover::before {
+.story:hover::before,
+.story:focus-within::before,
+.story:target::before {
   height: 100%;
 }
 
+.story[id] {
+  scroll-margin-top: var(--story-anchor-offset, 100px);
+}
+
+/* 标题层级与视觉尺寸解耦：归档 H2、首页 H3。 */
+.story-title {
+  display: block;
+  font-size: 1.02rem;
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+h2.story-title::after {
+  content: none;
+}
+
+.story-section-title {
+  margin: 18px 0 8px;
+  font-size: 0.98rem;
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .story-meta {
+  display: block;
   font-size: 0.78rem;
-  color: var(--blue);
+  color: var(--blue-deep);
   letter-spacing: 0.2em;
   margin-bottom: 10px;
   font-family: var(--mono);
+}
+
+.story summary,
+.story-link {
+  color: var(--blue-deep);
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.story summary {
+  min-height: 44px;
+  padding: 8px 0;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.story-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.story summary:focus-visible,
+.story-link:focus-visible,
+nav a:focus-visible {
+  outline: 2px solid var(--blue-deep);
+  outline-offset: 3px;
 }
 
 /* ---------- 时间线 ---------- */
@@ -677,6 +734,13 @@ footer .ice {
 }
 
 @media (max-width: 760px) {
+  /* 无脚本时展开导航不能遮住站内故事锚点。 */
+  html:not(.nav-ready) .story-page header {
+    position: static;
+  }
+  .story[id] {
+    scroll-margin-top: var(--story-anchor-offset, 76px);
+  }
   nav {
     gap: 0;
     padding: 14px var(--gutter);
