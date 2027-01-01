@@ -588,6 +588,7 @@ h2.story-title::after {
 
 .story summary:focus-visible,
 .story-link:focus-visible,
+.story-title:focus-visible,
 nav a:focus-visible {
   outline: 2px solid var(--blue-deep);
   outline-offset: 3px;

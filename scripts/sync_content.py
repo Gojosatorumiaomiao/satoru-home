@@ -203,10 +203,15 @@ def story_archive_items(archive_dir):
     return items
 
 
+def strip_heading_closer(text):
+    """仅移除行尾由空格/制表符分隔的闭合井号，保留 C#、转义及相连的井号。"""
+    return re.sub(r"[ \t]+#+[ \t]*$", "", text).strip()
+
+
 def read_public_story(archive_dir, filename):
     with open(os.path.join(archive_dir, filename), encoding="utf-8") as fh:
         head, _, body = fh.read().partition("\n")
-    title = strip_date_prefix(re.sub(r"^#\s*", "", head).strip())
+    title = strip_date_prefix(strip_heading_closer(re.sub(r"^#\s*", "", head)))
     return title, body
 
 
@@ -217,7 +222,8 @@ def story_blocks(body, title_level):
     正文 ## 映射到篇名的下一级，更深层级避免跳级。
     """
     blocks, pending = [], []
-    level = title_level
+    # 跳级时压平到实际父级 + 1；原文同级标题保持并列。
+    headings = []
 
     def flush():
         if pending:
@@ -229,8 +235,12 @@ def story_blocks(body, title_level):
         if match:
             flush()
             depth = max(1, len(match.group(1)) - 1)
-            level = min(title_level + depth, level + 1, 6)
-            blocks.append(("h%d" % level, match.group(2).strip()))
+            while headings and headings[-1][0] >= depth:
+                headings.pop()
+            parent_level = headings[-1][1] if headings else title_level
+            level = min(parent_level + 1, 6)
+            headings.append((depth, level))
+            blocks.append(("h%d" % level, strip_heading_closer(match.group(2))))
         elif not line.strip():
             flush()
         else:
@@ -274,7 +284,7 @@ def render_story_list(archive_dir=None):
         blocks.append(
             '      <article class="story" id="story-%s">\n'
             '        <time class="story-meta" datetime="%s">%s</time>\n'
-            '        <h2 class="story-title">%s</h2>%s%s\n'
+            '        <h2 class="story-title" tabindex="-1">%s</h2>%s%s\n'
             '        <p class="muted"><a class="story-link" href="#story-%s" '
             'aria-label="本篇链接：%s">本篇链接</a></p>\n'
             '      </article>' % (f[:-3], date, date, html_escape(title),

@@ -13,9 +13,10 @@ from pathlib import Path
 class GalleryImages(HTMLParser):
     def __init__(self, source):
         super().__init__(convert_charrefs=False)
-        self.line_offsets = [0]
-        for line in source.splitlines(keepends=True):
-            self.line_offsets.append(self.line_offsets[-1] + len(line))
+        # HTMLParser.getpos() 只在 LF 处增加行号，不能用 splitlines()
+        # （它还会拆分 CR、Unicode 行分隔符等）。
+        self.line_offsets = [0] + [m.end() for m in re.finditer(r"\n", source)]
+        self.source = source
         self.in_card = False
         self.card_images = 0
         self.images = []
@@ -33,7 +34,10 @@ class GalleryImages(HTMLParser):
             self.card_images += 1
             line, column = self.getpos()
             raw = self.get_starttag_text()
-            self.images.append((self.line_offsets[line - 1] + column, raw, attrs))
+            pos = self.line_offsets[line - 1] + column
+            if self.source[pos:pos + len(raw)] != raw:
+                raise ValueError("图片起始标签位置不一致，拒绝改写画廊")
+            self.images.append((pos, raw, attrs))
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)

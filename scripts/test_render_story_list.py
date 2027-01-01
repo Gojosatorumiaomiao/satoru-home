@@ -75,7 +75,7 @@ def parse_articles(rendered):
     """从渲染结果里取回 (标题, 首段, 展开段落列表)。"""
     out = []
     for block in re.findall(r"<article class=\"story\".*?</article>", rendered, re.S):
-        title = html.unescape(re.search(r'<h2 class="story-title">(.*?)</h2>', block, re.S).group(1))
+        title = html.unescape(re.search(r'<h2 class="story-title" tabindex="-1">(.*?)</h2>', block, re.S).group(1))
         lead = html.unescape(re.search(r"</h2>\s*<p>(.*?)</p>", block, re.S).group(1))
         details = re.search(r"<details>.*?</details>", block, re.S)
         rest = []
@@ -106,11 +106,12 @@ def verify_public_pages(mod):
         stem = filename[:-3]
         raw = (archive_dir / filename).read_text(encoding="utf-8")
         _, _, body = raw.partition("\n")
-        plain = re.sub(r"(?m)^ {0,3}#{1,6}[ \t]+", "", body)
+        plain = re.sub(r"(?m)^ {0,3}#{1,6}[ \t]+(.*)$",
+                       lambda m: re.sub(r"[ \t]+#+[ \t]*$", "", m.group(1)), body)
         article = page.split('id="story-%s">' % stem, 1)[1].split("</article>", 1)[0]
         values = re.findall(r'<(h[3-6]|p)(?: class="story-section-title")?>(.*?)</\1>', article, re.S)
         assert normalize("\n".join(html.unescape(value) for _, value in values)) == normalize(plain), stem
-        assert '<h2 class="story-title">' in article and '<time class="story-meta" datetime="%s">%s</time>' % (date, date) in article
+        assert '<h2 class="story-title" tabindex="-1">' in article and '<time class="story-meta" datetime="%s">%s</time>' % (date, date) in article
         assert 'href="#story-%s"' % stem in article
         if "<details>" in article:
             assert 'aria-label="继续读《' in article
@@ -179,6 +180,36 @@ def main():
         assert '<h4 class="story-section-title">开头深层</h4>' in latest
         assert 'href="stories.html#story-2026-01-04-2"' in latest
         assert '<p>正文</p>' in latest
+
+        # 闭合 ATX 标记与字面井号必须区分；连续同级标题不得逐次降级。
+        heading_cases = [
+            ("## 小约定 ##", "小约定"),
+            ("## C#", "C#"),
+            ("## 井号#", "井号#"),
+            ("## 小约定##", "小约定##"),
+            ("## 小约定 ###   ", "小约定"),
+            ("## 记号 \\#", "记号 \\#"),
+        ]
+        for heading, expected_text in heading_cases:
+            assert mod.story_blocks(heading + "\n正文。", 2) == [
+                ("h3", expected_text), ("p", "正文。")
+            ], heading
+        nested = "### 甲\n甲正文\n### 乙\n乙正文\n##### 子节\n子正文\n##### 同级\n同正文\n### 丙\n丙正文"
+        assert [tag for tag, _ in mod.story_blocks(nested, 2) if tag != "p"] == [
+            "h3", "h3", "h4", "h4", "h3"
+        ]
+        assert [tag for tag, _ in mod.story_blocks(nested, 3) if tag != "p"] == [
+            "h4", "h4", "h5", "h5", "h4"
+        ]
+        write_sample(tmp, "2026-01-05", "标题 #", ["## 小约定 ##\n正文。", "## C#\n第二段"])
+        updated_list = mod.render_story_list()
+        updated_latest = mod.render_latest_story()
+        assert '<h2 class="story-title" tabindex="-1">标题</h2>' in updated_list
+        assert '<h3 class="story-title">标题</h3>' in updated_latest
+        assert '<h3 class="story-section-title">小约定</h3>\n        <p>正文。</p>' in updated_list
+        assert '<h4 class="story-section-title">小约定</h4>\n      <p>正文。</p>' in updated_latest
+        assert '<h3 class="story-section-title">C#</h3>' in updated_list
+        print("[OK] 合法闭合标题、字面井号、同级标题及首页/归档一致")
 
         # 独立重建应只碰两页；一页锚点错误时不得先改另一页。
         with tempfile.TemporaryDirectory() as site:

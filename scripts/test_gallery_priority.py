@@ -30,6 +30,13 @@ def main():
         assert {k: v for k, v in old.items() if k not in ("loading", "fetchpriority")} == {
             k: v for k, v in new.items() if k not in ("loading", "fetchpriority")}
     assert len(after) == len(images) + 1 and normalize_gallery(normalized) == normalized
+    # HTMLParser 的行号只按 LF 前进；正文中 CR / Unicode 行分隔符不应
+    # 使原标签替换位置错位；混用 CRLF 也必须保留原始 HTML。
+    for sep in ("\r", "\r\n", "\u2028"):
+        fixture = "<p>保留" + sep + "原文</p>\n" + next_source
+        result = normalize_gallery(fixture)
+        assert result == "<p>保留" + sep + "原文</p>\n" + normalized
+        assert normalize_gallery(result) == result
     print("[OK] %d 张现有作品，合成新首图轮换及幂等检查" % len(images))
 
 

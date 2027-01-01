@@ -94,10 +94,14 @@
 
   // 首页/归档的永久链接进入具体故事，直接打开原生折叠区。
   // 无 JS 时仍由浏览器定位到篇名，读者可手动展开；不读取外部数据。
-  function openLinkedStory() {
-    if (!/^#story-\d{4}-\d{2}-\d{2}(?:-\d+)?$/.test(location.hash)) return;
-    var story = document.getElementById(location.hash.slice(1));
-    if (!story || !story.classList.contains("story")) return;
+  function linkedStory(hash) {
+    if (!/^#story-\d{4}-\d{2}-\d{2}(?:-\d+)?$/.test(hash)) return null;
+    var story = document.getElementById(hash.slice(1));
+    return story && story.classList.contains("story") ? story : null;
+  }
+  function openLinkedStory(focusTitle) {
+    var story = linkedStory(location.hash);
+    if (!story) return;
     var details = story.querySelector("details");
     if (details) details.open = true;
     var header = document.querySelector("header");
@@ -105,15 +109,35 @@
       document.documentElement.style.setProperty("--story-anchor-offset",
         Math.ceil(header.getBoundingClientRect().height + 12) + "px");
     }
+    if (focusTitle) {
+      var title = story.querySelector(".story-title");
+      if (title) title.focus({ preventScroll: true });
+    }
     story.scrollIntoView({ block: "start" });
   }
   if (here === "stories.html") {
-    openLinkedStory();
-    window.addEventListener("hashchange", openLinkedStory);
-    // 重复点击相同链接时 hashchange 不会触发；仍允许重新展开。
+    var activeStoryHash = null;
+    openLinkedStory(false);
+    window.addEventListener("hashchange", function () {
+      var focusTitle = activeStoryHash === location.hash;
+      activeStoryHash = null;
+      openLinkedStory(focusTitle);
+    });
+    // 主动点击/Enter 将焦点送到标题；初次直达及历史跳转不强抢焦点。
+    // 修饰键、新标签及已取消的点击保留浏览器默认行为。
     document.addEventListener("click", function (e) {
+      if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       var link = e.target.closest("a.story-link");
-      if (link && link.getAttribute("href") === location.hash) openLinkedStory();
+      var hash = link && link.getAttribute("href");
+      if (!hash || !linkedStory(hash) || (link.getAttribute("target") && link.getAttribute("target") !== "_self")) return;
+      e.preventDefault();
+      if (hash === location.hash) {
+        activeStoryHash = null;
+        openLinkedStory(true);
+      } else {
+        activeStoryHash = hash;
+        location.hash = hash;
+      }
     });
   }
 
