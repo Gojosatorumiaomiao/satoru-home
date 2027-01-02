@@ -110,9 +110,9 @@ checks = [
     ("列表出现三个独立锚点（%d）" % len(links_1), len(links_1) == 3),
     ("归档锚点为 story-%s / -2 / -3" % DATE,
      sorted(links_1) == sorted([DATE, DATE + "-2", DATE + "-3"])),
-    ("三个归档链接均指向对应文件",
-     all(('href="stories/%s' % f) in stories_html_1 for f in
-         (DATE + ".md", DATE + "-2.md", DATE + "-3.md"))),
+    ("三个站内永久链接均指向各自的文章锚点，原始归档仍存在",
+     all(('href="#story-%s"' % stem) in stories_html_1 for stem in
+         (DATE, DATE + "-2", DATE + "-3")) and all(os.path.exists(p) for p in ARCHIVES)),
     ("归档标题与日期正确", lead_ok),
     ("重复运行归档逐字不变", after_first == after_second),
     ("重复运行列表内容稳定", stories_html_1 == stories_html_2),
